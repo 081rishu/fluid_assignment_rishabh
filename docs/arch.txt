@@ -1,0 +1,130 @@
+# Autonomous AI Document Generation Agent (Refined Architecture)
+
+## Objective
+Build an autonomous AI agent exposed through a FastAPI endpoint that accepts a natural language request, creates its own execution plan, generates a structured business document, performs autonomous self-review (reflection), revises the document if necessary, renders it as a Microsoft Word (.docx) file, and returns the final output. 
+
+The system follows a strict layered architecture emphasizing modularity, Pydantic-backed validation, and clear separation of responsibilities.
+
+---
+
+## High-Level Architecture
+
+                   POST /agent
+                         │
+                         ▼
+             Request Validation (Pydantic)
+                         │
+                         ▼
+                 Agent Orchestrator
+            (Application Service Layer)
+                         │
+                         ▼
+         ┌───────────────┴───────────────┐
+         │                               │
+         ▼                               ▼
+      Planner                    Content Generator
+ (Execution Plan)               (Draft Generation)
+         │                               │
+         └───────────────┬───────────────┘
+                         │
+                         ▼
+               Reflection & Reviewer
+              (Evaluation via LLM)
+                         │
+             ┌───────────┴────────────┐
+             │                        │
+             ▼                        ▼
+          Approved              Needs Revision
+             │                        │
+             │                 Revision Module
+             └────────────┬───────────┘
+                          │
+                          ▼
+                  Final Draft State
+                          │
+                          ▼
+                  Document Renderer
+                    (python-docx)
+                          │
+                          ▼
+                    API Response
+
+---
+
+## Layered Architecture & Responsibilities
+
+### 1. API Layer (/api)
+* Responsibilities: Handle HTTP routing, strictly validate incoming payloads using Pydantic, and return standardized JSON responses.
+* Enhancement: Includes global exception handlers to gracefully catch LLM timeouts or token limits.
+
+### 2. Application Layer (/application)
+* Responsibilities: The AgentOrchestrator lives here. It manages the flow of data between the Domain modules without containing business logic itself. 
+* State Management: Initializes and passes a typed AgentState object through the pipeline to track execution history.
+
+### 3. Domain Layer (/domain)
+Contains the core autonomous agent logic, entirely independent of the LLM provider.
+* Planner: Analyzes the request and outputs a structured JSON execution plan.
+* Content Generator: Produces the initial Markdown draft based on the plan.
+* Reviewer (The Engine of Improvement): Evaluates the draft against the original user prompt. Outputs a boolean `approved` flag and a list of `issues`.
+* Revision: Applies targeted fixes based strictly on the Reviewer's feedback.
+
+### 4. Infrastructure Layer (/infrastructure)
+* LLM Client (gemini_client.py): A wrapper around the Gemini API. This isolates the provider so the system can theoretically hot-swap to Groq or Ollama.
+* Document Renderer: Uses python-docx to map Markdown/text state into a beautifully formatted business document.
+* Structured Logger: Captures execution times, LLM token usage, and reflection results (crucial for proving autonomous behavior during the demo).
+
+---
+
+## Core System State
+
+A single, strongly typed AgentState is passed through the pipeline, ensuring immutable, predictable transformations.
+
+class AgentState(BaseModel):
+    user_request: str
+    execution_plan: list[str] = []
+    current_draft: str = ""
+    reflection_result: dict = {}
+    revision_count: int = 0
+    final_document_path: str = ""
+
+---
+
+## Agent Workflow & The "Reflection" Loop
+
+1. Validation: Ensure request contains actionable instructions.
+2. Planning: The agent decides *how* to tackle the document (e.g., "1. Outline, 2. Draft Summary, 3. Draft Budget, 4. Format").
+3. Drafting: Execution of the plan to produce raw text.
+4. Reflection (Mandatory Engineering Improvement): A secondary prompt evaluates the text: "Did this draft miss any implicit requirements from the prompt? Is the tone correct?"
+    * If approved == False, it captures the feedback and triggers Step 5.
+5. Targeted Revision: The LLM is prompted with the current draft AND the critical feedback, generating an updated draft. Capped at 1 iteration to prevent infinite loops.
+6. Rendering: Deterministic conversion to .docx.
+
+---
+
+## Refined Project Structure
+
+app/
+│
+├── api/
+│   ├── routes.py            # FastAPI endpoints
+│   └── schemas.py           # Pydantic request/response models
+│
+├── application/
+│   └── orchestrator.py      # The pipeline coordinator
+│
+├── domain/
+│   ├── state.py             # AgentState Pydantic model
+│   ├── planner.py
+│   ├── generator.py
+│   └── reviewer.py          # Reflection logic
+│
+├── infrastructure/
+│   ├── llm_client.py        # Gemini API integration + Retries
+│   ├── renderer.py          # python-docx logic
+│   └── logger.py            # Structured debug logging
+│
+├── prompts/
+│   └── templates.py         # Isolated prompt strings
+│
+├── main.py                  # App entry point
+└── requirements.txt
